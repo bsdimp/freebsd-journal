@@ -81,6 +81,46 @@ referenced FreeBSD Foundation tutorial provides an approachable video that
 explains them all, along with a written version so you don't have to pause the
 video to get the 
 
+### Creating the directory structure
+
+The enviroment inside a container is under out complete control. A primary
+reason to build in a container is to constrain what processes running inside the
+container can do with OS level guardrails, while still allowing it to complete
+its tasks. Rather than allow generic access to the host, our examples will
+provide very limited access to the host, just enough to get the job done. Other
+uses of containers might require something more generic, but this doesn't.
+
+We will be using the following structure inside the container for the examples
+and scripts. The `/obj` directory will contain the artifacts we're
+creating. We'll build linux into `/obj/linux` to keep the linux source tree
+read-only. We'll extract the kernel(s) we want into `/artifacts` so that `/obj`
+can be considered emphemeral and deleteable.  We'll copy the in-pod scripts to
+do the bilding into `/scripts` and execute from there. And finally the linux
+kernel sources will be in `/linux`. This is maybe a little more complex than
+strictly necessary for this example, buf if one wanted to build, for example, an
+EDK-2 image and put the linux kernel into that for a LinuxBoot deployment, this
+structure could expand to do that.
+
+```
+/
+├── artifacts/
+├── obj/
+│   ├── linux/
+│   └── xxxx
+├── scripts/
+│   ├── index.js
+│   └── utils.js
+└── linux/
+```
+
+The host will also have this structure under `~/pod` if you follow the examples.
+`podman` gives one the tools to gather different directories into these specific
+spots. Doing that is left as an excersize for the reader, but should be simple
+since we mount each of these directories at `/` inside the container. That's
+done because the default permissions with `podman` make mounting as
+subdirectories tricky for some use cases and mount at root avoid the problem, or
+a need to adjust the configuration files.
+
 ### Getting Linux
 
 This article will work with any Linux kernel from the last decade that you need
@@ -93,7 +133,7 @@ subdirectories. In the 'Next Steps' section, we'll outline how to do this and
 other useful advanced features.
 
 ```
-% mkdir -p ~/pod ~/pod/obj
+% mkdir -p ~/pod ~/pod/obj ~/pod/scripts ~/pod/artifacts
 % cd ~/pod
 % git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 ```
@@ -107,7 +147,12 @@ I'll present here, and the packaging tooling differs. The examples here also
 install the packages in place for simplicity. See 'Next Steps' section for
 creating custom containers.
 
+
+
 ## Next Steps
+
+In the interests of simplicity, many useful refinements were omitted in the
+tutorial so far. This section provides useful refinements to the techniques.
 
 ### Custom Alpine Container
 
