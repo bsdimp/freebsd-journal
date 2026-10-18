@@ -36,6 +36,10 @@ prerequisites:
 - **Linux Kernel**: You need the sources to the Linux kernel, and a defconfig file
 - **Object Tree**: We'll be building to a separate object tree to allow a readonly kernel source tree.
 
+In large part, the setup drives everything else. The right setup makes the
+examples seem almost trivial, so this article will spend most of its time on
+understanding how to craft the right environment.
+
 ### Podman tutorials
 
 The FreeBSD handbook chapter on containers
