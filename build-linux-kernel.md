@@ -54,6 +54,10 @@ with the coveneince of shell script integration.
 
 ## The Setup
 
+A cached copy of all these files can be found at
+https://github.com/bsdimp/freebsd-journal.git in the build-linux-kernel
+subdirectory.
+
 ### Prerequisites
 
 To implement the techniques in this article, you need the following
@@ -175,12 +179,12 @@ directory hierarchy.
 
 | Directory | Purpose |
 | ---- | ---- |
-| /data/ | Top level for hierarchy. |
-| /data/artifacts | Stores built kernels |
-| /data/obj/arm64 | Stores the out-of-tree intermediate files plus any non-standard defconfig file for building an arm64 / aarch64 Linux kernel. |
-| /data/obj/x86_64 | Stores the out-of-tree intermediate files plus any non-standard defconfig file for building an x86_64 / amd64 Linux kernel. |
-| /data/scripts | Helper scripts executied within the container to build the kernel and capture the results. |
-| /data/linux | Holds the local copy of the Linux kernel sources. |
+| `/data/` | Top level for hierarchy. |
+| `/data/artifacts` | Stores built kernels |
+| `/data/obj/arm64` | Stores the out-of-tree intermediate files plus any non-standard defconfig file for building an arm64 / aarch64 Linux kernel. |
+| `/data/obj/x86_64` | Stores the out-of-tree intermediate files plus any non-standard defconfig file for building an x86_64 / amd64 Linux kernel. |
+| `/data/scripts` | Helper scripts executied within the container to build the kernel and capture the results. |
+| `/data/linux` | Holds the local copy of the Linux kernel sources. |
 
 #### Initial setup
 
@@ -196,19 +200,14 @@ mkdir ~/data ~/data/scripts
 
 #### Getting Linux
 
-This article will work with any Linux kernel from the last decade that you need
-to build. To make the article concrete, we'll be building the latest long term
-support branch (LTS) of the kernel as of the time of the article (6.18). You can
-use any paths you like, but for simplicity, we'll place them in the home
-directory under 'pod'. Having all the files in one subtree simplifies podman
-invocations, but if necessary you can have these files in multiple
-subdirectories.
+This article will work with any Linux kernel version from the approximately the
+last decade.  To make the article concrete, we'll be building the latest long
+term support branch (LTS) of the kernel as of the time of the article (6.18). We
+will also use the paths shown above (`~/data/linux`) for simplicity.
 
 #### ~/data/scripts/make-kernel-setup
 ```
-% mkdir -p ~/pod ~/pod/obj ~/pod/scripts ~/pod/artifacts
-% mkdir -p ~/pod/obj/aarch64  ~/pod/obj/x86 ~/pod/obj/kernels
-% cd ~/pod
+% cd ~/data
 % git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 ```
 
@@ -220,26 +219,6 @@ or Ubuntu images as well, though the package names have some variation from what
 I'll present here, and the packaging tooling differs. We'll start by installing
 in place to test the package lists, and then refine by creating a container to
 use for future builds.
-
-### Image vs Container
-
-At this point, it's worth saying a few words about images and containers. An
-image is an immutable file created by podman build. A container is the
-copy-on-write image created for a podman run.
-
-Another gotcha is that podman build -t foo doesn't overwrite the old image.
-It just creates a new one and moves the `foo` label to it, leaving behind
-an orphaned image (unless some container still refers to it).
-
-Furthermore, if you use podman run without --rm, then you'll create a series of
-containers that are basically orphaned as well.
-
-After development, you can clean up this mess with podman system prune -f. That
-will cleanup the ophaned containers and images. While writing this article, I
-accumulated about 75GB of space. After I pruned, I was down to 5GB. podman
-system df will report the sizes, though some of that was because my early
-experiments were during the release rollout of 15.1 so I had 3 different beta
-versions of 15.1 as well as the 15.1 release.
 
 #### data/scripts/make-kernel-image
 
@@ -329,5 +308,21 @@ This configures the kernel, builds it and then copies the arch-specific artifact
 to the artifacts directory.
 
 ## Cleanup
+
+If you typed everthing perfectly above, there's little to cleanup. However, when
+doing actual development, you can wind up with a bit of a mess. Every `podman
+build -t foo` creates a new image and moves the `foo` label to it, leaving
+behind a potentially orphaned image. This behavior exists so that old containers
+can refer to old images.
+
+Furthermore, if you use podman run without --rm, then you'll create a series of
+containers that are basically orphaned as well.
+
+After development, you can clean up this mess with podman system prune -f. That
+will cleanup the ophaned containers and images. While writing this article, I
+accumulated about 75GB of space. After I pruned, I was down to 5GB. podman
+system df will report the sizes, though some of that was because my early
+experiments were during the release rollout of 15.1 so I had 3 different beta
+versions of 15.1 as well as the 15.1 release.
 
 ## Conclusion
