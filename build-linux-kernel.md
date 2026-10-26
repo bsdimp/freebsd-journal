@@ -36,7 +36,8 @@ turnarounds I needed, nor could they saturate all the cores on my box.
 The Open Container Initiative (OCI) solved a similar ecosystem fragmentation
 problem in 2017 by introducing a vendor-independent specification for container
 images and runtimes. In November 2025, nativee FreeBSD support was added to
-v1.3, with fully mature tooling following quickly after.
+v1.3, with Doug Rabson quickly releasing `podmad-suite`, the mature tooling that
+implements the new standard.
 
 Containers on FreeBSD use the host’s native infrastructure: `jails` for process
 isolation, ZFS for instantaneous copy-on-write image layering, the Linuxulator
@@ -205,7 +206,7 @@ last decade.  To make the article concrete, we'll be building the latest long
 term support branch (LTS) of the kernel as of the time of the article (6.18). We
 will also use the paths shown above (`~/data/linux`) for simplicity.
 
-#### ~/data/scripts/make-kernel-setup
+#### `/data/scripts/make-kernel-setup`
 ```
 % cd ~/data
 % git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
@@ -213,17 +214,17 @@ will also use the paths shown above (`~/data/linux`) for simplicity.
 
 ## The Container Environment
 
-Apline is a small, self-contained Linux distribution that's popular in the
+Alpine is a small, self-contained Linux distribution that's popular in the
 container world due to its reduced size. This technique also works with Debian
 or Ubuntu images as well, though the package names have some variation from what
 I'll present here, and the packaging tooling differs. We'll start by installing
 in place to test the package lists, and then refine by creating a container to
 use for future builds.
 
-#### data/scripts/make-kernel-image
+#### `/data/scripts/make-kernel-image`
 
 ```
-sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t alpine-builder
+sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t localhost/alpine-builder
 ```
 
 Where this is the containerfile. I've hard-coded 3.24 since that's the current
@@ -232,6 +233,7 @@ lets me build aarch64 and x86 kernels. Also, this is the current list that's
 known to work with Linux kernels from 5.10 to 7.3 (well, the LTS branches before
 6.18).
 
+#### `Containerfile.alpine-kernel`
 ```
 FROM docker.io/alpine:3.24
 RUN echo "https://mirror.postmarketos.org/postmarketos/master" | tee -a /etc/apk/repositories && \
@@ -263,14 +265,14 @@ RUN adduser -D -u 730 -G imps -h /kernel -s /bin/bash -g "Warner Losh" imp
 ### Building
 
 While one can build the kernel by hand, I've created scripts so that it's easier
-to do the building. After all this leadup, it's almost anti-climatic:
+to do the building. After all this leadup, it's almost anticlimatic:
 
-#### data/scripts/make-kernel-host
+#### `/data/scripts/make-kernel-host`
 
 ```
 #!/bin/sh
 
-sudo podman run -v $HOME/pod:/pod --rm --os=linux --user imp \
+sudo podman run -v $HOME/data:/data --rm --os=linux --user imp \
 	localhost/alpine-builder \
 	/data/scripts/make-kernel-container $1
 ```
@@ -279,21 +281,30 @@ Which just runs our builder script in the container. We could do the individual
 comands, but they get complex for cross building, so it's easier to throw them
 into a script.
 
-#### data/scripts/make-kernel-container
+#### `/data/scripts/make-kernel-container`
 
 ```
 #!/bin/sh -e
 
+# Build the Linux kernel in /data/linux into /data/obj/<obj> and copy the
+# results to /data/artifacts
+# Assumes an x86 host, running in an Alpine Linux OCI container. Known to work
+# with Alpine 3.24 and Linux 5.10 through 7.3.
+
 cd /data/linux
 case $1 in
-aarch64)
-    args="ARCH=arm64 CROSS_COMPILE=${a}-alpine-linux-musl- O=/data/obj/$a"
+aarch64|arm64)
+    a=arm64
+    args="ARCH=arm64 CROSS_COMPILE=aarch64-alpine-linux-musl- O=/data/obj/$a"
+    mkdir /data/obj/$a
     make ${args} defconfig && make ${args} -j$(nproc) &&
 	cp /data/obj/$a/arch/arm64/boot/Image.gz /data/artifacts/linux.${a} &&
 	exit 0
     ;;
 x86|x86_64|amd64)
-    args="O=/data/obj/x86"
+    a=x86_64
+    args="O=/data/obj/$a"
+    mkdir /data/obj/$a
     make ${args} x86_64_defconfig && make ${args} -j$(nproc) &&
 	cp /data/obj/x86/arch/x86/boot/bzImage /data/artifacts/linux.${a}.efi &&
 	exit 0
@@ -305,7 +316,7 @@ exit 1
 ```
 
 This configures the kernel, builds it and then copies the arch-specific artifact
-to the artifacts directory.
+to `data/artifacts`.
 
 ## Cleanup
 
@@ -318,11 +329,37 @@ can refer to old images.
 Furthermore, if you use podman run without --rm, then you'll create a series of
 containers that are basically orphaned as well.
 
-After development, you can clean up this mess with podman system prune -f. That
-will cleanup the ophaned containers and images. While writing this article, I
-accumulated about 75GB of space. After I pruned, I was down to 5GB. podman
-system df will report the sizes, though some of that was because my early
-experiments were during the release rollout of 15.1 so I had 3 different beta
-versions of 15.1 as well as the 15.1 release.
+After development completes, you can clean up this mess with
+
+```sh
+podman system prune -f
+```
+
+will safely find and remove all dangling images, stopped containers, and
+orphaned build caches.  All these can add up quickly. During development of this
+article, I accumulated about 75GB of space. After I pruned, I was down to 5GB.
+
+You can audit the space used with `podman system df`. I had an interesting
+surprise while developing since I'd started the process during the 15.1 release
+process, so I had several unexpected beta images I had to also remove.
 
 ## Conclusion
+
+While the focus of Doug's work in championing FreeBSD's inclusion in OCI v1.3
+and his release of tooling that supports that release was on FreeBSD native
+containers, a happy accident is that now Linux containers are first-class
+citizens. We can spin up Linux containers for our short lived tasks as easily as
+FreeBSD containers for short-lived workloads.
+
+Unlike macOS, Windows or Linux, all of which require full virtualization to run
+non-native operating systems, FreeBSD accomplishes cross-os containers due to
+its strong Linuxulator within the host's kernel and jails. To run FreeBSD on
+these other platforms, however, you have to provision a heavy-weight
+virtualization environment and accept a performance penalty.
+
+FreeBSD's jails are finally living up to their early promise. Linux took years
+to integrate the same functionality into its kernel, but found a simple paradigm
+to use the features to ease application deployment. FreeBSD has finally caught
+up with Linux, and surpassed it by offering cross-os native-performance
+containers.
+

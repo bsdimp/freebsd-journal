@@ -9,7 +9,7 @@ cd /data/linux
 case $1 in
 aarch64|arm64)
     a=arm64
-    args="ARCH=arm64 CROSS_COMPILE=${a}-alpine-linux-musl- O=/data/obj/$a"
+    args="ARCH=arm64 CROSS_COMPILE=aarch64-alpine-linux-musl- O=/data/obj/$a"
     mkdir /data/obj/$a
     make ${args} defconfig && make ${args} -j$(nproc) &&
 	cp /data/obj/$a/arch/arm64/boot/Image.gz /data/artifacts/linux.${a} &&
