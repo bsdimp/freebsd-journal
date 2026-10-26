@@ -1,0 +1,4 @@
+#!/bin/sh
+
+# Builds the images we need to run the kernel builds in a container
+sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t alpine-builder

@@ -1,0 +1,29 @@
+#!/bin/sh -e
+
+# Build the Linux kernel in /data/linux into /data/obj/<obj> and copy the
+# results to /data/artifacts
+# Assumes an x86 host, running in an Alpine Linux OCI container. Known to work
+# with Alpine 3.24 and Linux 5.10 through 7.3.
+
+cd /data/linux
+case $1 in
+aarch64|arm64)
+    a=arm64
+    args="ARCH=arm64 CROSS_COMPILE=${a}-alpine-linux-musl- O=/data/obj/$a"
+    mkdir /data/obj/$a
+    make ${args} defconfig && make ${args} -j$(nproc) &&
+	cp /data/obj/$a/arch/arm64/boot/Image.gz /data/artifacts/linux.${a} &&
+	exit 0
+    ;;
+x86|x86_64|amd64)
+    a=x86_64
+    args="O=/data/obj/$a"
+    mkdir /data/obj/$a
+    make ${args} x86_64_defconfig && make ${args} -j$(nproc) &&
+	cp /data/obj/x86/arch/x86/boot/bzImage /data/artifacts/linux.${a}.efi &&
+	exit 0
+    ;;
+esac
+
+echo unknown arch $1
+exit 1

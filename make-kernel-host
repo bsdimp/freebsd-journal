@@ -1,0 +1,5 @@
+#!/bin/sh
+
+sudo podman run -v $HOME/data:/data --rm --os=linux --user imp \
+	localhost/alpine-builder \
+	/data/scripts/make-kernel-container amd64

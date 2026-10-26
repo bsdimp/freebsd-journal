@@ -1,0 +1,11 @@
+#!/bin/sh
+
+# One-time setup to build the linux kernel on FreeBSD. This creates the /data
+# tree we'll use insude the container.
+
+mkdir -p ~/data/artifacts ~/data/obj
+mkdir ~/data/scripts
+cp make-kernel-container ~/data/scripts
+chmod +x ~/data/scripts/make-kernel-container
+cd ~/data
+git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
