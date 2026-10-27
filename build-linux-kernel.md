@@ -2,7 +2,7 @@
 
 FreeBSD has had a good story about process isolation with jails for a long
 time. Linux emulation through the Linuxulator has run significant Linux programs
-for almost as long. Firewall and shaping network traffic has been a
+for almost as long. Network traffic filtering and shaping has been a
 long-standing feature, coupled with native network stack
 virtualization. However, even with all these cool technologies, many in place
 well in advance of Linux, FreeBSD has struggled until recently to integrate them
@@ -11,7 +11,7 @@ all together into an easy-to-use package.
 In the past two years, Doug Rabson led the effort to improve integration to
 bring containers and the container ecosystem to FreeBSD. His work has created
 the missing glue needed for containers. Doug rewrote the Linux-specific runtime
-using FreeBSD primitives. He proposed extension to the Open Container
+using FreeBSD primitives. He proposed extensions to the Open Container
 Initiative's (OCI) standard container metadata to standardize FreeBSD-specific
 configuration parameters. These extensions were ratified in November 2025 in
 version 1.3. He packaged this all together into the `podman-suite` set of
@@ -23,11 +23,11 @@ problem that's been annoying me for years.
 ## What Problem I'm trying to Solve
 
 Building a Linux kernel on FreeBSD can be hard. It is a subset of a larger
-problem where a complicated applications requires a specific set of tools to
+problem where a complicated application requires a specific set of tools to
 build successfully. While the Linux kernel is quite flexible in what can build
 it, its dependencies can only be completely satisfied in a Linux
-environment. Other, more complicated software publishes their own, bespoke
-containers that's the only place they guarantee that the build will work.
+environment. Some more complicated software projects publish bespoke containers
+as their only supported build environments.
 
 Today we will focus on the simpler problem of building a Linux kernel on
 FreeBSD. It's simple enough to understand and implement, but also shows how the
@@ -50,9 +50,9 @@ compatible.
 The workaround is to pay the overhead of a virtual machine. I'd install either
 Ubuntu or Alpine using `vm-bhyve`, checkout the kernel sources, apply patches,
 and copy the resulting artifacts to the host system. The builds were relatively
-fast because Bhyve runs such VM as native speeds, but the process was somewhat
-fragile due to the many manual steps involved. While I could handle the process,
-it made collaboration with others more difficult.
+fast because bhyve runs such VMs as near-native speeds, but the process was
+somewhat fragile due to the many manual steps involved. While I could handle the
+process, it made collaboration with others more difficult.
 
 When working on LinuxBoot, I needed a reproducible workflow that I could run
 locally, but one that worked for coworkers on different machines or in our CI
@@ -73,7 +73,7 @@ prerequisites:
 - **Linux Kernel**: A local copy of the Linux kernel and the defconfig file you wish to build if not using the default.
 - **Object Tree**: A separate tree containing all the intermediate binaries from the build.
 - **Artifact Tree**: Cached copies of the built kernels.
-- **git**: A cached copy of the scripts are hosted on GitHub, so the git packages is needed.
+- **git**: A cached copy of the scripts are hosted on GitHub, so the git package is needed.
 - **sudo**: Many commands need root privileges to execute, so `sudo` or `doas` will be needed.
 - **amd64 build host**: The commands and configuration files are targeted at an x86_64 / amd64 machine as the host.
 
@@ -141,14 +141,14 @@ While those tutorials explain things in depth, highlighting a few core terms now
 *   **Jails:** FreeBSD's native isolation technology. With the assistance of `ocijail`, containers execute within a jail.
 *   **Pods:** A logical collection of multiple containers sharing boundaries inside the exact same jail. Since multiple containers are not needed for this workflow, we mention it only for completeness.
 
-Since `ocijail` is built on jails, Linux binaries on FreeBSD run at native
-speeds without the overhead of a virtual machine. Docker Desktop on macOS or
+The Linuxulator executes Linux binaries directly, while jails provide isolation,
+all without the overhead of a virtual machine. Docker Desktop on macOS or
 Windows runs Linux binaries inside a virtual machine, with a more overhead and
 reduced host integration. The FreeBSD Linuxulator executes Linux binaries at
 native speeds. With jails, there's no remote filesystem penalty like one has
 when using virtual machines to run foreign binaries but share the host's Linux
-tree. While p9fs is much faster than nfs, it's more complex than using the
-loop back mount and may be slower.
+tree. While p9fs is typically faster than NFS, it is still more complex than
+the jail's the loop back mount and may be slower.
 
 ### Quick summary
 
@@ -166,7 +166,7 @@ The following command will accomplish those commands on a typical system. While
 it is generally safe to enable features that are already enabled, care should be
 taken with the pf commands to not overwrite an existing setup, and with the
 fdesc commands to not double mount it if already enabled. In this article, all
-commands are assumed to be run by an unprivileged users. Commands requiring
+commands are assumed to be run by an unprivileged user. Commands requiring
 root are preceded by `sudo`, which assumes this user is allowed to run these
 commands as root.
 
@@ -204,7 +204,7 @@ operations.
 ## Problem Specific setup
 
 Creating a good hierarchy of data and files makes building the Linux kernel
-simpler and solves many reprehensibility problems. The build will execute inside
+simpler and solves many reproducibility problems. The build will execute inside
 a container, which is just a FreeBSD jail with the ability to mount host
 directories. We leverage that model by creating a directory tree on the host
 which will be mounted as `/data`. We will create a user inside the jail with the
@@ -260,9 +260,7 @@ git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/sta
 Alpine is a small, self-contained Linux distribution that's popular in the
 container world due to its reduced size. This technique also works with Debian
 or Ubuntu images as well, though the package names have some variation from what
-I'll present here, and the packaging tooling differs. We'll start by installing
-in place to test the package lists, and then refine by creating a container to
-use for future builds.
+I'll present here since the packaging tooling differs.
 
 #### `make-kernel-image`
 
@@ -381,9 +379,9 @@ exit 1
 ```
 
 This configures the kernel, builds it and then copies the arch-specific artifact
-to `data/artifacts`. If one is building with a custom defconfig, that needs to
-be copied into `$o/.config` and use the `olddefconfig` target in place of the
-`defconfig` or `x86_64_defconfig targets` target, depending on the architecture.
+to `data/artifacts`. For a custom configuration, copy it to $o/.config and
+replace the defconfig or x86_64_defconfig target with olddefconfig, depending on
+the architecture.
 
 ### Doing the Build
 
@@ -414,7 +412,7 @@ internally at the appropriate places, so don't run it with sudo since the UID an
 GID values will be wrong.
 
 Finally `make-kernel-host` will configure and build the kernel. You can run this
-many time, especially if you've modified it as described in the prior section
+many times, especially if you've modified it as described in the prior section
 for a custom config you are still tweaking. It also uses `sudo` internally, so
 you should not run it with `sudo` since that will affect the home directory, so
 it will look for files in root's home directory, not yours.
@@ -456,8 +454,8 @@ for details.
 
 ## Conclusion
 
-While the focus of Doug's work in championing FreeBSD's inclusion in OCI v1.3
-and his release of tooling that supports that release was on FreeBSD native
+While the focus of Doug Rabson's work in championing FreeBSD's inclusion in OCI
+v1.3 and his release of tooling that supports that release was on FreeBSD native
 containers, a happy accident is that now Linux containers are first-class
 citizens. We can spin up Linux containers for our short lived tasks as easily as
 FreeBSD containers for short-lived workloads.
@@ -470,6 +468,5 @@ virtualization environment and accept a performance penalty.
 
 FreeBSD's jails are finally living up to their early promise. Linux took years
 to integrate the same functionality into its kernel, but found a simple paradigm
-to use the features to ease application deployment. FreeBSD has finally caught
-up with Linux, and surpassed it by offering cross-os native-performance
-containers.
+to use the features to ease application deployment. FreeBSD has caught
+up with Linux, and surpassed it in cross-os container convenience and performance.
