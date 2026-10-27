@@ -1,65 +1,67 @@
 # Building the Linux Kernel in FreeBSD
 
-## Introduction
+FreeBSD has had a good story about process isolation with jails for a long
+time. Linux emulation through the Linuxulator has run signficant Linux programs
+for almost as long. Firewalling and shaping network traffic has been a
+long-standing feature, coupled with native network stack
+virtualization. However, even with all these cool technologies, many in place
+well in advance of Linux, FreeBSD has struggled until recently to integrate them
+all together into an easy-to-use package.
 
-Even though my main focus has been on FreeBSD, from time to time I need to build
-the Linux kernel for testing purposes, or to upgrade a machine with improved
-hardware support out of cycle for the rest of the distro. When it's an arm64
-kernel, I can do that natively on FreeBSD with the FreeBSD toolchain. The
-resulting kernel boots and is identical to one built with the same toolchain on
-a Linux VM.
+In the past two years, Doug Rabson lead the effort to improve integration to
+bring containers and the container ecosystem to FreeBSD. His work has created
+the missing glue needed for containers. Doug rewrote the Linux-specific runtime
+using FreeBSD primitives. He proposed extentiosn to the Open Container
+Initiative's (OCI) standard container metedata to standardize FreeBSD-specific
+configuration parameters. These extensions were ratified in November 2025 in
+version 1.3. He packaged this all together into the `podman-suite` set of
+programs making container workflows easy.
 
-The x86_64 kernel, however, cannot be built directly on FreeBSD. The Linux
-kernel uses a number of custom annotations in its object files that must be
-post-processed by a build utility based on `libelf`. Because Linux’s
-implementation of `libelf` has diverged significantly from FreeBSD’s version,
-this utility fails to compile on a native FreeBSD host.
+All this hard work, it turns out, is just the technology I need to solve a
+problem that's been annoying me for years.
 
-In the past, I would spin up a Linux VM using `bhyve` with the `bhyve-vm` tool
-to build. A byhve vm works reliably and executes at native speeds, making it the
-historical path of least resistance, especially for manual workflows. Automated
-workflows, however, present several problems: How do you share the build
-artifacts between the host and VM? How do other people replicate the setup? How
-do you orchestrate the VM to ensure it's running and you can execute commands on
-it? These problems can be surmounted via a number of ad-hoc methods, like having
-a custom port that creates a package for the Linux kernel that's curated outside
-the normal build environment, or using other purpose-built scripts. None of
-these solutions scales well when the artifacats change frequently.
+## What Problem I'm trying to Solve
 
-When working on LinuxBoot, I needed a truly reproducible workflow that I could
-run locally, but one that worked for coworkers on different machines or in our
-CI pipeline.  A persistent, dedicated build VM simply couldn't meet the
-ephemeral requirements of that environment. The custom kernel package was too
-fragile. And none of the ad-hoc methods with bhyve could meet the fast
-turnarounds I needed, nor could they saturate all the cores on my box.
+Building a Linux kernel on FreeBSD can be hard. It is a subset of a larger
+problem where a complicated applications requires a specific set of tools to
+build successfully. While the Linux kernel is quite flexible in what can build
+it, its dependencies can only be completely satisfied in a Linux
+environment. Other, more complicated software publishes their own, bespoke
+containers that's the only place they guarantee that the build will work.
 
-The Open Container Initiative (OCI) solved a similar ecosystem fragmentation
-problem in 2017 by introducing a vendor-independent specification for container
-images and runtimes. In November 2025, nativee FreeBSD support was added to
-v1.3, with Doug Rabson quickly releasing `podmad-suite`, the mature tooling that
-implements the new standard.
+Today we will focus on the simpler problem of building a Linux kernel on
+FreeBSD. It's simple enough to understand and implement, but also shows how the
+recent container work makes life so much simpler. With the right design, and
+following the right mental model, this task becomes simple and easy.
 
-Containers on FreeBSD use the host’s native infrastructure: `jails` for process
-isolation, ZFS for instantaneous copy-on-write image layering, the Linuxulator
-for executing Linux binaries, and `VNET` combined with `pf` for network
-isolation. Together, the suite of `podman`, `buildah`, and `ocijail` makes
-running containers, both FreeBSD native and Linux ones, on FreeBSD seamless,
-convenient and reproducible.
+Building the Linux kernel on a non-Linux host like FreeBSD is not
+supported. While the arm64 kernel can be built on FreeBSD with the in-tree llvm,
+x86_64 kernels cannot. The Linux kernel annotates its sources and uses the
+`objtool` program to ensure generated code conforms to the specialized
+constraints of the kernel's execution environment. It enables more robust
+correctness checks before the kernel is linked, and provides its own alternative
+to libunwind or dtrace-derived ctf for robust stack traces. The kernel build
+environment compiles this tool in the host environment. The tool depends heavily
+on Linux-specific `libelf` extensions that conflict with FreeBSD's similar
+`libelf` implementation. These extensions are difficult to provide via a package
+as well since they depend on system header files that cannot easily be made
+compatible.
 
-This article explores how to harness these technologies to cleanly integrate
-Linux workflows directly onto a native FreeBSD host. Because `podman` provides
-the most accessible interface to this underlying plumbing, our examples will
-focus primarily on it while touching on the lower-level tools only in
-passing. The solution provides a complete integration to almost any environment
-with the coveneince of shell script integration.
+The workaround is to pay the overhead of a virtual machine. I'd install either
+Ubuntu or Alpinne using `vm-bhyve`, checkout the kernel sources, apply patches,
+and copy the resulting artifacts to the host system. The builds were relatively
+fast because Bhyve runs such VM as native speeds, but the process was somewhat
+fragile due to the many manual steps involved. While I could handle the process,
+it made collaboration with others more difficult.
 
-## The Setup
+When working on LinuxBoot, I needed a reproducible workflow that I could run
+locally, but one that worked for coworkers on different machines or in our CI
+pipeline.  A persistent, dedicated build VM simply couldn't meet the ephemeral
+requirements of that environment. The custom kernel package was too fragile. And
+none of the ad-hoc methods with `bhyve` could meet the fast turnarounds I needed,
+nor could they saturate all the cores on my box.
 
-A cached copy of all these files can be found at
-https://github.com/bsdimp/freebsd-journal.git in the build-linux-kernel
-subdirectory.
-
-### Prerequisites
+## Prerequisites
 
 To implement the techniques in this article, you need the following
 prerequisites:
@@ -71,10 +73,47 @@ prerequisites:
 - **Linux Kernel**: A local copy of the Linux kernel and the defconfig file you wish to build if not using the default.
 - **Object Tree**: A separate tree containing all the intermediate binaries from the build.
 - **Artifact Tree**: Cached copies of the built kernels.
+- **git**: A cached copy of the scripts are hosted on github, so the git packages is needed.
+- **sudo**: Many commands need root priviledges to execute, so `sudo` or `doas` will be needed.
+- **amd64 build host**: The commands and configuration files are targetted at an x86_64 / amd64 machine as the host.
 
 In large part, the setup drives everything else. The right setup makes the
 examples seem almost trivial, so this article will spend most of its time on
 understanding how to craft the right environment.
+
+A cached copy of all these scripts and configuration files can be found at
+https://github.com/bsdimp/freebsd-journal.git in the build-linux-kernel
+subdirectory.
+
+## A Crash Course on Containers
+
+No, I am not talking about shipping containers crashing into the sea or anything
+else. While the ["Friendly Floaties"](https://en.wikipedia.org/wiki/Friendly_Floatees_spill)
+spill of almost 29,000 rubber ducks into the Northern Pacific Ocean is well
+known, and has revolutionized our understanding of world wide ocean currents, I
+am talking about the details of FreeBSD's Docker-like container implementation,
+and providing links to more detailed explanation than this article will permit.
+
+Containers on FreeBSD use the host’s native infrastructure: `jails` for process
+isolation, ZFS for instantaneous copy-on-write image layering, the Linuxulator
+for executing Linux binaries, and `VNET` combined with `pf` for network
+isolation. Together, the suite of `podman`, `buildah`, and `ocijail` makes
+running containers, both FreeBSD native and Linux ones, on FreeBSD seamless,
+convenient and reproducible.
+
+The container supplies a Linux userland, including the compiler and other
+dependencies.  Its processes execute Linux machine code directly, while
+FreeBSD’s Linuxulator implements the Linux system call interface they
+require. Jails provide isolation, and Podman manages the image and container
+lifecycle. The Linux kernel being compiled is only an output file and does not
+replace the FreeBSD kernel.
+
+This article explores how to harness these technologies to cleanly integrate
+Linux workflows directly onto a native FreeBSD host. Because `podman` provides
+the most accessible interface to this underlying plumbing, our examples will
+focus primarily on it while touching on the lower-level tools only in
+passing. The solution provides a complete integration to almost any environment
+with the convenience of shell script integration.
 
 ### Podman tutorials
 
@@ -102,13 +141,14 @@ While those tutorials explain things in depth, highlighting a few core terms now
 *   **Jails:** FreeBSD's native isolation technology. With the assistance of `ocijail`, containers execute within a jail.
 *   **Pods:** A logical collection of multiple containers sharing boundaries inside the exact same jail. Since multiple containers are not needed for this workflow, we mention it only for completeness.
 
-Since `oicjail` is built on jails, Linux binaries on FreeBSD run at native
+Since `ocijail` is built on jails, Linux binaries on FreeBSD run at native
 speeds without the overhead of a virtual machine. Docker Desktop on macOS or
 Windows runs Linux binaries inside a virtual machine, with a more overhead and
 reduced host integration. The FreeBSD Linuxulator executes Linux binaries at
-native speeds with little to no measureable overhead. With jails, there's no
-remote filesystem penalty like one has when using virtual machines to run
-forgeign binaries.
+native speeds. With jails, there's no remote filesystem penalty like one has
+when using virtual machines to run foreign binaries but share the host's linux
+tree. While p9fs is faster than nfs, my experiments suggest it's about 10%
+slower than the loopback mount used for the container.
 
 ### Quick summary
 
@@ -117,55 +157,60 @@ in the above tutorials you should pay close attention to:
 
 1. Install `podman-suite` package
 2. Setup ZFS backing store for images and containers
-3. Mount required psuedo filesystems.
+3. Mount required pseudo filesystems.
 4. Setup pf
 5. Setup linuxulator
 6. Fetch an Alpine container and test the setup
 
-The commmand will accomplish those commands on a typical system. While it is
-generally safe to enable features that are already enabled, care should be taken
-with the pf commands to not overwrite an existing setup, and with the fdesc
-commands to not double mount it if already enabled.
+The following command will accomplish those commands on a typical system. While
+it is generally safe to enable features that are already enabled, care should be
+taken with the pf commands to not overwrite an existing setup, and with the
+fdesc commands to not double mount it if already enabled. In this article, all
+commands are assumed to be run by an unpriviledged users. Commands requiring
+root are preceeded by `sudo`, which assumes this user is allowed to run these
+commands as root.
 
 ```sh
 # Install podman and related programs
-pkg install -y podman-suite
+sudo pkg install -y podman-suite
 
 # Setup container backing store
-zfs create -o mountpoint=/var/db/containers zroot/containers
+sudo zfs create -o mountpoint=/var/db/containers zroot/containers
 
 # If necessary, make sure fdescfs is available (skip if already present)
-mount -t fdescfs fdesc /dev/fd
-echo "fdescfs /dev/fd fdescfs rw 0 0" >> /etc/fstab
+sudo mount -t fdescfs fdesc /dev/fd
+sudo sh -c 'echo "fdescfs /dev/fd fdescfs rw 0 0" >> /etc/fstab'
 
 # Set up pf, if necessary
-cp /usr/local/etc/containers/pf.conf.sample /etc/pf.conf
-<edit pf.conf for right interfaces>
-sysctl net.pf.filter_local=1
-service pf enable
-service pf start
+sudo cp /usr/local/etc/containers/pf.conf.sample /etc/pf.conf
+<edit pf.conf for right interfaces as root>
+sudo kldload pf
+sudo sysctl net.pf.filter_local=1
+sudo service pf enable
+sudo service pf start
 
 # Enable Linuxulator, if necessary
-service linux enable
-service linux start
+sudo service linux enable
+sudo service linux start
 
 # Pre-seed alpine image (see below for version wiring reasons)
-podman run --rm --os=linux docker.io/alpine:3.24 cat /etc/os-release
+sudo podman run --rm --os=linux docker.io/alpine:3.24 cat /etc/os-release
 ```
 
 The tutorials and handbook cover what each command is doing, the configuration
 choices that need to be made, and a longer explanation of the theory of
 operations.
 
-### Creating the directory structure
+## Problem Specific setup
 
-Next, we need to create a standardized environment. A standard directory layout
-within the container insulates the environment from host-to-host or
-user-to-user variations. For simplicity, we create everything under /data within
-the environment, and assume that the host environment will have ~/data which
-mirrors this. While more complex structures are possible to 'scatter / gather'
-directories from a number of places, this article opts for the simplicity of one
-directory hierarchy.
+Creating a good heirarchy of data and files makes building the Linux kernel
+simpler and solves many reproducibility problems. The build will execute inside
+a container, which is just a FreeBSD jail with the ability to mount host
+directories. We leverage that model by creating a directory tree on the host
+which will be mounted as `/data`. We will create a user inside the jail with the
+same uid/gid as the user running the scripts with a home directory of
+`/data`. Since we only need to build the kernel, and nothing else, in this
+environment, the heirarchy can be clean.
 
 ```
 /data/
@@ -184,7 +229,7 @@ directory hierarchy.
 | `/data/artifacts` | Stores built kernels |
 | `/data/obj/arm64` | Stores the out-of-tree intermediate files plus any non-standard defconfig file for building an arm64 / aarch64 Linux kernel. |
 | `/data/obj/x86_64` | Stores the out-of-tree intermediate files plus any non-standard defconfig file for building an x86_64 / amd64 Linux kernel. |
-| `/data/scripts` | Helper scripts executied within the container to build the kernel and capture the results. |
+| `/data/scripts` | Helper scripts executed within the container to build the kernel and capture the results. |
 | `/data/linux` | Holds the local copy of the Linux kernel sources. |
 
 #### Initial setup
@@ -222,14 +267,23 @@ use for future builds.
 #### `/data/scripts/make-kernel-image`
 
 ```
-sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t localhost/alpine-builder
+#!/bin/sh -1
+
+# Build an image whose build user matches the host user's numeric IDs.
+sudo podman build --os linux --format oci \
+    --build-arg HOST_UID="$(id -u)" \
+    --build-arg HOST_GID="$(id -g)" \
+    -f Containerfile.alpine-kernel \
+    -t localhost/alpine-builder
 ```
 
 Where this is the containerfile. I've hard-coded 3.24 since that's the current
 sweet spot and :latest isn't good for this. This container is a generic one that
 lets me build aarch64 and x86 kernels. Also, this is the current list that's
 known to work with Linux kernels from 5.10 to 7.3 (well, the LTS branches before
-6.18).
+6.18). One word of caution: Adding postmarketos and doing the `apk upgrade`
+means the environment is not 100% reproducible. But it is reproducible enough
+for this article. PostmarketOS is needed for the aarch64 cross compiler.
 
 #### `Containerfile.alpine-kernel`
 ```
@@ -268,7 +322,7 @@ RUN addgroup -g "$HOST_GID" spheres && \
 ### Building
 
 While one can build the kernel by hand, I've created scripts so that it's easier
-to do the building. After all this leadup, it's almost anticlimatic:
+to do the building. After all this leadup, it's almost anticlimactic:
 
 #### `/data/scripts/make-kernel-host`
 
@@ -282,9 +336,13 @@ sudo podman run -v $HOME/data:/data --rm --os=linux --user mdyson \
 	/data/scripts/make-kernel-container amd64
 ```
 
-Which just runs our builder script in the container. We could do the individual
-comands, but they get complex for cross building, so it's easier to throw them
-into a script.
+Which runs the builder script in the container.  Running with `--rm` removes the
+container, while the sources, objects, and copied kernels remain in the ~/data
+directory and the cloneable builder image in the zfs dataset. The container
+itself is no longer needed after the run.
+
+This example just builds the amd64 kernel, but you can build the arm64 one by
+changing the last argument to `arm64`.
 
 #### `/data/scripts/make-kernel-container`
 
@@ -323,11 +381,45 @@ exit 1
 ```
 
 This configures the kernel, builds it and then copies the arch-specific artifact
-to `data/artifacts`.
+to `data/artifacts`. If one is building with a custom defconfig, that needs to
+be copied into `$o/.config` and use `make ${args} olddefconfig` in place of the
+`make ${args} defconfig` command
+
+### Doing the Build
+
+Now that we have all the pieces in place, we can build the kernel. You can
+either download all the scripts and files from the git repo:
+
+```
+git clone https://github.com/bsdimp/freebsd-journal.git
+cd freebsd-journal/build-linux-kernel
+```
+
+or you can cut and paste all the files from this article into a single
+directory. Now, as your unpriviledge user, run the following:
+
+```sh
+sh make-kernel-setup
+sh make-kernel-image
+sh make-kernel-host
+```
+
+Only run the `make-kernel-setup` command once. It creates the `~/data` directory tree and downloads Linux from `kernel.org`.
+
+Next `make-kernel-image` will create the image that we use for running the
+container to build the kernel. It will encode your numeric UID and GID into that
+image so files the kernel build process creates are owned by you. It uses `sudo`
+internally at the appropriate plces, so don't run it with sudo since the UID and
+GID values will be wrong.
+
+Finally `make-kernel-host` will configure and build the kernel. You can run this
+many time, especially if you've modified it as described in the prior section
+for a custom config you are still tweaking. It also uses `sudo` internally, but
+won't break if you run `make-kernel-host` with sudo.
 
 ## Cleanup
 
-If you typed everthing perfectly above, there's little to cleanup. However, when
+If you typed everything perfectly above, there's little to cleanup. However, when
 doing actual development, you can wind up with a bit of a mess. Every `podman
 build -t foo` creates a new image and moves the `foo` label to it, leaving
 behind a potentially orphaned image. This behavior exists so that old containers
@@ -339,16 +431,26 @@ containers that are basically orphaned as well.
 After development completes, you can clean up this mess with
 
 ```sh
-podman system prune -f
+sudo podman system prune -f
 ```
 
-will safely find and remove all dangling images, stopped containers, and
-orphaned build caches.  All these can add up quickly. During development of this
-article, I accumulated about 75GB of space. After I pruned, I was down to 5GB.
+will find and remove all dangling images, stopped containers, and orphaned build
+caches.  This may include images, containers and build caches left over from
+prior projects as well. All these can add up quickly. During development of this article,
+I accumulated about 75GB of space. After I pruned, I was down to 5GB.
 
 You can audit the space used with `podman system df`. I had an interesting
 surprise while developing since I'd started the process during the 15.1 release
 process, so I had several unexpected beta images I had to also remove.
+
+## Limitations
+
+FreeBSD's Linuxulator implements a large subset of the Linux system calls. Most
+workloads will work, especially the ephemeral ones like this article
+targets. However, some features of the Linux kernel are unavailable, so not
+every workload will function correctly. See the Linux compatibility chapter
+(https://docs.freebsd.org/en/books/handbook/linuxemu/) in the FreeBSD Handbook
+for details.
 
 ## Conclusion
 
@@ -369,4 +471,3 @@ to integrate the same functionality into its kernel, but found a simple paradigm
 to use the features to ease application deployment. FreeBSD has finally caught
 up with Linux, and surpassed it by offering cross-os native-performance
 containers.
-

@@ -27,4 +27,4 @@ ARG HOST_UID
 ARG HOST_GID
 RUN addgroup -g "$HOST_GID" spheres && \
     adduser -D -u "$HOST_UID" -G spheres -h /data \
-        -s /bin/bash -g "Miles Dyson" dyson
+        -s /bin/bash -g "Miles Dyson" mdyson
