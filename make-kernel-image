@@ -1,4 +1,8 @@
-#!/bin/sh
+#!/bin/sh -1
 
-# Builds the images we need to run the kernel builds in a container
-sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t alpine-builder
+# Build an image whose build user matches the host user's numeric IDs.
+sudo podman build --os linux --format oci \
+    --build-arg HOST_UID="$(id -u)" \
+    --build-arg HOST_GID="$(id -g)" \
+    -f Containerfile.alpine-kernel \
+    -t localhost/alpine-builder

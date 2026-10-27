@@ -1,5 +1,7 @@
 #!/bin/sh
 
-sudo podman run -v $HOME/data:/data --rm --os=linux --user imp \
+# Sudo is needed for podman to setup the jail, but the --user arg
+# runs as current user
+sudo podman run -v $HOME/data:/data --rm --os=linux --user mdyson \
 	localhost/alpine-builder \
 	/data/scripts/make-kernel-container amd64

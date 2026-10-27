@@ -8,7 +8,6 @@ RUN echo "https://mirror.postmarketos.org/postmarketos/master" | tee -a /etc/apk
 	apk add \
 	    bash \
 	    binutils-aarch64 \
-	    binutils-ppc64le \
 	    bison \
 	    build-base \
 	    diffutils \
@@ -18,11 +17,14 @@ RUN echo "https://mirror.postmarketos.org/postmarketos/master" | tee -a /etc/apk
 	    gawk \
 	    gcc \
 	    gcc-aarch64 \
-	    gcc-ppc64le \
 	    linux-headers \
 	    openssl \
 	    openssl-dev \
 	    perl
 
-RUN addgroup -g 730 imps
-RUN adduser -D -u 730 -G imps -h /data -s /bin/bash -g "Warner Losh" imp
+# The numeric IDs need to match the host's user, but the names do not
+ARG HOST_UID
+ARG HOST_GID
+RUN addgroup -g "$HOST_GID" spheres && \
+    adduser -D -u "$HOST_UID" -G spheres -h /data \
+        -s /bin/bash -g "Miles Dyson" dyson

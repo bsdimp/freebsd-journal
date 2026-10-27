@@ -189,27 +189,25 @@ directory hierarchy.
 
 #### Initial setup
 
-First, we need to create the top level directory, and a directory for the
-scripts. While one can do these builds by hand, it's easy to get wrong and the
-error messages and failure modes make it hard to diagnose and document. The
-scripts will ensure all the details are correct. They should be cut and pasted
-from the article after executing the following:
-
-```shell
-mkdir ~/data ~/data/scripts
-```
-
-#### Getting Linux
-
-This article will work with any Linux kernel version from the approximately the
-last decade.  To make the article concrete, we'll be building the latest long
-term support branch (LTS) of the kernel as of the time of the article (6.18). We
-will also use the paths shown above (`~/data/linux`) for simplicity.
+The inital setup needs to replicate the above structure and grab linux. This
+article will work with any Linux kernel version from the approximately the last
+decade.  To make the article concrete, we'll be building the latest long term
+support branch (LTS) of the kernel as of the time of the article (6.18). We will
+also use the paths shown above (`~/data/linux`) for simplicity.
 
 #### `/data/scripts/make-kernel-setup`
 ```
-% cd ~/data
-% git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+#!/bin/sh
+
+# One-time setup to build the linux kernel on FreeBSD. This creates the /data
+# tree we'll use insude the container.
+
+mkdir -p ~/data/artifacts ~/data/obj
+mkdir ~/data/scripts
+cp make-kernel-container ~/data/scripts
+chmod +x ~/data/scripts/make-kernel-container
+cd ~/data
+git clone --depth 1 -b v6.18 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 ```
 
 ## The Container Environment
@@ -235,6 +233,8 @@ known to work with Linux kernels from 5.10 to 7.3 (well, the LTS branches before
 
 #### `Containerfile.alpine-kernel`
 ```
+# sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t alpine-builder
+# Wired to 3.24 since that works and :latest isn't good for production.
 FROM docker.io/alpine:3.24
 RUN echo "https://mirror.postmarketos.org/postmarketos/master" | tee -a /etc/apk/repositories && \
 	apk add -u --allow-untrusted postmarketos-keys && \
@@ -257,9 +257,12 @@ RUN echo "https://mirror.postmarketos.org/postmarketos/master" | tee -a /etc/apk
 	    openssl-dev \
 	    perl
 
-RUN addgroup -g 730 imps
-RUN adduser -D -u 730 -G imps -h /kernel -s /bin/bash -g "Warner Losh" imp
-
+# The numeric IDs need to match the host's user, but the names do not
+ARG HOST_UID
+ARG HOST_GID
+RUN addgroup -g "$HOST_GID" spheres && \
+    adduser -D -u "$HOST_UID" -G spheres -h /data \
+        -s /bin/bash -g "Miles Dyson" mdyson
 ```
 
 ### Building
@@ -272,9 +275,11 @@ to do the building. After all this leadup, it's almost anticlimatic:
 ```
 #!/bin/sh
 
-sudo podman run -v $HOME/data:/data --rm --os=linux --user imp \
+# Sudo is needed for podman to setup the jail, but the --user arg
+# runs as current user
+sudo podman run -v $HOME/data:/data --rm --os=linux --user mdyson \
 	localhost/alpine-builder \
-	/data/scripts/make-kernel-container $1
+	/data/scripts/make-kernel-container amd64
 ```
 
 Which just runs our builder script in the container. We could do the individual
@@ -295,18 +300,20 @@ cd /data/linux
 case $1 in
 aarch64|arm64)
     a=arm64
-    args="ARCH=arm64 CROSS_COMPILE=aarch64-alpine-linux-musl- O=/data/obj/$a"
-    mkdir /data/obj/$a
-    make ${args} defconfig && make ${args} -j$(nproc) &&
-	cp /data/obj/$a/arch/arm64/boot/Image.gz /data/artifacts/linux.${a} &&
+    o=/data/obj/$a
+    args="ARCH=arm64 CROSS_COMPILE=aarch64-alpine-linux-musl- O=$o"
+    mkdir -p $o
+    make ${args} defconfig && make ${args} -j$(nproc) && \
+	cp $o/arch/arm64/boot/Image.gz /data/artifacts/linux.${a} && \
 	exit 0
     ;;
 x86|x86_64|amd64)
     a=x86_64
-    args="O=/data/obj/$a"
-    mkdir /data/obj/$a
-    make ${args} x86_64_defconfig && make ${args} -j$(nproc) &&
-	cp /data/obj/x86/arch/x86/boot/bzImage /data/artifacts/linux.${a}.efi &&
+    o=/data/obj/$a
+    args="O=$o"
+    mkdir -p $o
+    make ${args} x86_64_defconfig && make ${args} -j$(nproc) && \
+	cp $o/arch/x86/boot/bzImage /data/artifacts/linux.${a}.efi && \
 	exit 0
     ;;
 esac
