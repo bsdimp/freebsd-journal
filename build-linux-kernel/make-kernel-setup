@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# One-time setup to build the linux kernel on FreeBSD. This creates the /data
+# One-time setup to build the Linux kernel on FreeBSD. This creates the /data
 # tree we'll use insude the container.
 
 mkdir -p ~/data/artifacts ~/data/obj

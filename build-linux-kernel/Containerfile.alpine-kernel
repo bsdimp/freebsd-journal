@@ -1,4 +1,4 @@
-# sudo podman build --os linux --format oci -f Containerfile.alpine-kernel -t alpine-builder
+# Build with: sh make-kernel-image
 # Wired to 3.24 since that works and :latest isn't good for production.
 FROM docker.io/alpine:3.24
 RUN echo "https://mirror.postmarketos.org/postmarketos/master" | tee -a /etc/apk/repositories && \
